@@ -195,6 +195,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
   #sidebar::-webkit-scrollbar{width:9px;}
   #sidebar::-webkit-scrollbar-thumb{background:#3a3a3a; border-radius:5px;}
+  /* thin strip between the sidebar and chart that collapses/expands the sidebar */
+  #main.side-collapsed #sidebar{display:none;}
+  #sideToggle{
+    flex:0 0 18px; width:18px; padding:0; border:none; border-right:1px solid var(--line);
+    border-radius:0; background:var(--sidebar); color:var(--subtext); font-size:16px; line-height:1;
+  }
+  #sideToggle:hover{background:var(--card); color:var(--text);}
+  #sideToggle:focus-visible{outline-offset:-2px;}
   #chartcol{flex:1; min-width:0; display:flex; flex-direction:column;}
   #chartwrap{flex:1; min-width:0; position:relative; background:var(--chart-bg);}
   #chart{position:absolute; inset:10px; width:calc(100% - 20px); height:calc(100% - 20px); cursor:pointer;}
@@ -434,10 +442,22 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .add-panel .apl-row.sel{background:rgba(94,168,237,0.20);}
   .add-panel .apl-row .apl-name{flex:1; color:var(--text); white-space:nowrap;
     overflow:hidden; text-overflow:ellipsis;}
-  .add-panel .apl-row .apl-pos{color:var(--subtext); font-size:9.5px; font-weight:600;
-    letter-spacing:.3px; flex:0 0 auto;}
   .add-panel .apl-row .apl-team{color:var(--subtext); font-size:9.5px; font-weight:700;
-    letter-spacing:.4px; flex:0 0 30px; text-align:right;}
+    letter-spacing:.4px;}
+  .add-panel .apl-row .apl-pos{color:var(--subtext); font-size:9.5px; font-weight:600;
+    letter-spacing:.3px; white-space:nowrap;}
+  .add-panel .apl-row .apl-aav{color:var(--text); font:11px Consolas,Menlo,monospace;}
+  /* fixed column widths, shared by the header and the rows */
+  .add-panel .ap-list .apl-name{flex:1; min-width:0; text-align:left;}
+  .add-panel .ap-list .apl-team{flex:0 0 40px; text-align:left;}
+  .add-panel .ap-list .apl-pos{flex:0 0 36px; text-align:left;}
+  .add-panel .ap-list .apl-aav{flex:0 0 52px; text-align:right;}
+  .add-panel .apl-head{display:flex; gap:7px; padding:0 9px; position:sticky; top:0; z-index:1;
+    background:var(--card); border-bottom:1px solid var(--line);}
+  .add-panel .apl-head button{padding:5px 0; border:none; border-radius:0; background:none;
+    color:var(--subtext); font-size:9.5px; font-weight:700; letter-spacing:.3px; white-space:nowrap;}
+  .add-panel .apl-head button:hover{color:var(--text);}
+  .add-panel .apl-head button.on{color:var(--accent);}
   .add-panel .apl-empty{padding:10px; text-align:center; color:var(--subtext); font-size:10.5px;}
   .add-panel .ap-hint{color:var(--subtext); font-size:10.5px; padding:4px 1px;}
   /* preview card — mirrors a rostered player's card; staged contract is blue */
@@ -660,6 +680,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     </div>
     <div class="collapse-body" id="optionsBody"><div id="rosterList"></div></div>
   </div>
+  <button id="sideToggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse left panel" title="Collapse left panel">‹</button>
   <div id="chartcol">
     <div id="chartwrap"><canvas id="chart"></canvas></div>
     <div id="yearSliderBar">
@@ -2388,6 +2409,14 @@ function buildExtendForm(name){
 /* options collapse toggle */
 $("optHeader").onclick=()=>{optionsCollapsed=!optionsCollapsed; rebuildSidebar();};
 
+/* whole left panel collapse toggle (the chart's ResizeObserver handles the redraw) */
+$("sideToggle").onclick=()=>{
+  const hidden=$("main").classList.toggle("side-collapsed"), b=$("sideToggle");
+  const label=hidden?"Expand left panel":"Collapse left panel";
+  b.textContent=hidden?"›":"‹"; b.title=label;
+  b.setAttribute("aria-label",label); b.setAttribute("aria-expanded",String(!hidden));
+};
+
 /* ── Year-range slider (custom) ──
    The track is divided into one segment per season. The selection spans segments
    [displayStart..displayEnd] inclusive. Two handles drag the edges (snapping to
@@ -2739,7 +2768,8 @@ function manualPerYear(){
 // salary CSV lists them — the source contract dict used for carry-over. Players
 // already on MY roster are excluded entirely (including my own two-way players
 // who are already rostered).
-let leagueCandidates=[];      // [{name, team, info, src|null}]
+let leagueCandidates=[];      // [{name, team, info, src|null, aav|null}]
+let addPlayerSort=null;       // {col, flipped} or null = default order (name A–Z)
 let addPlayerFilterTeam="*";  // "*" = all teams, else a team code
 let addPlayerSearch="";       // current search text (lower-cased)
 let addPlayerSel=null;        // name of the currently-selected candidate
@@ -2780,6 +2810,14 @@ function contractFor(team, name){
   return idx.byTeamName.get(team+"|"+name) || idx.byName.get(name) || null;
 }
 
+// Average annual value: total guaranteed money ÷ number of contract years on
+// file (option years count as years). Null when there's no contract on file.
+function contractAAV(src){
+  if(!src) return null;
+  const years=Object.keys(src).filter(k=>/^\d{4}-\d{2}/.test(k) && parseSalary(src[k])).length;
+  return years ? (parseSalary(src["Guaranteed"])||0)/years : null;
+}
+
 // Build the full candidate list from players.csv, excluding my current roster.
 function buildLeagueCandidates(){
   const onRoster=new Set(ST.active.map(p=>p["Player"]));
@@ -2790,7 +2828,8 @@ function buildLeagueCandidates(){
     const name=key;
     if(onRoster.has(name)) continue;         // already on my roster
     if(seen.has(name)) continue; seen.add(name);
-    out.push({name, team:info.team||"", info, src:contractFor(info.team||"", name)});
+    const src=contractFor(info.team||"", name);
+    out.push({name, team:info.team||"", info, src, aav:contractAAV(src)});
   }
   out.sort((a,b)=>a.name.localeCompare(b.name));
   return out;
@@ -2817,7 +2856,7 @@ function openAddPlayerPanel(){
   leagueCandidates=buildLeagueCandidates();
   // League mode needs candidates; fall back to draft only if there are none.
   if(!leagueCandidates.length) addPlayerMode="draft";
-  addPlayerFilterTeam="*"; addPlayerSearch=""; addPlayerSel=null; addContract=null;
+  addPlayerFilterTeam="*"; addPlayerSearch=""; addPlayerSort=null; addPlayerSel=null; addContract=null;
   previewContract=null; draftPickNum=1; draftNameVal="";
   addPlayerOpen=true;
   rebuildSidebar();
@@ -2854,10 +2893,57 @@ function rebuildLeagueControls(){
   rebuildCandidateList();
   updateAddPlayerPreview();
 }
+// ── Candidate list sorting ──
+// PG=1 … C=5. Combo listings ("SG-SF") sort by the first position; generic
+// "G" / "F" fall between the specific spots they cover.
+const POS_ORDER={PG:1, G:1.5, SG:2, SF:3, F:3.5, PF:4, C:5};
+function positionRank(pos){
+  return POS_ORDER[String(pos||"").toUpperCase().split(/[^A-Z]+/)[0]] ?? null;
+}
+// First-click order for each column; a second click flips it, a third clears it.
+const ADD_COLS=[
+  {key:"name", label:"NAME", val:c=>c.name, cmp:(a,b)=>a.localeCompare(b)},
+  {key:"team", label:"TEAM", val:c=>c.team||null, cmp:(a,b)=>a.localeCompare(b)},
+  {key:"pos",  label:"POS",  val:c=>positionRank(c.info&&c.info.position), cmp:(a,b)=>a-b},
+  {key:"aav",  label:"AAV",  val:c=>c.aav, cmp:(a,b)=>b-a, title:"Average annual value: guaranteed money ÷ contract years"},
+];
+function sortCandidates(list){
+  const col=addPlayerSort && ADD_COLS.find(k=>k.key===addPlayerSort.col);
+  if(!col) return list;
+  const dir=addPlayerSort.flipped?-1:1;
+  return list.slice().sort((a,b)=>{
+    const x=col.val(a), y=col.val(b);
+    // Players missing this value stay at the bottom in both directions.
+    if(x===null || y===null) return (x===null)-(y===null) || a.name.localeCompare(b.name);
+    return dir*col.cmp(x,y) || a.name.localeCompare(b.name);
+  });
+}
+function cycleAddSort(key){
+  if(!addPlayerSort || addPlayerSort.col!==key) addPlayerSort={col:key, flipped:false};
+  else if(!addPlayerSort.flipped) addPlayerSort={col:key, flipped:true};
+  else addPlayerSort=null;
+  rebuildCandidateList();
+  const box=$("apList"); box.scrollTop=0;
+  box.querySelector(`.apl-head .apl-${key}`).focus();   // the header was just rebuilt
+}
+function buildCandidateHeader(){
+  const head=document.createElement("div"); head.className="apl-head";
+  for(const col of ADD_COLS){
+    const on=addPlayerSort && addPlayerSort.col===col.key;
+    const b=document.createElement("button"); b.type="button";
+    b.className=`apl-${col.key}`+(on?" on":"");
+    b.textContent=col.label+(on?(addPlayerSort.flipped?" ▲":" ▼"):"");
+    b.title=col.title||"Click to sort";
+    b.onclick=()=>cycleAddSort(col.key);
+    head.appendChild(b);
+  }
+  return head;
+}
 function rebuildCandidateList(){
   const box=$("apList"); if(!box) return;
   box.innerHTML="";
-  const list=filteredCandidates();
+  box.appendChild(buildCandidateHeader());
+  const list=sortCandidates(filteredCandidates());
   if(!list.length){
     const e=document.createElement("div"); e.className="apl-empty"; e.textContent="No players match.";
     box.appendChild(e); return;
@@ -2865,9 +2951,10 @@ function rebuildCandidateList(){
   for(const c of list){
     const row=document.createElement("div");
     row.className="apl-row"+(c.name===addPlayerSel?" sel":"");
-    const tag=c.team?`<span class="apl-team">${c.team}</span>`:"";
-    const pos=c.info&&c.info.position?`<span class="apl-pos">${c.info.position}</span>`:"";
-    row.innerHTML=`<span class="apl-name">${c.name}</span>${pos}${tag}`;
+    row.innerHTML=`<span class="apl-name">${c.name}</span>`+
+      `<span class="apl-team">${c.team}</span>`+
+      `<span class="apl-pos">${(c.info&&c.info.position)||""}</span>`+
+      `<span class="apl-aav">${c.aav===null?"—":`$${(c.aav/1e6).toFixed(1)}M`}</span>`;
     row.onclick=()=>{
       addPlayerSel=c.name; addContract=null;
       rebuildCandidateList();      // repaint selection highlight

@@ -32,7 +32,7 @@ import time
 
 # ── Roster season ─────────────────────────────────────────────────────────────
 # B-Ref roster pages live at /teams/<CODE>/<YEAR>.html. Bump this each season.
-ROSTER_YEAR = 2026
+ROSTER_YEAR = 2027
 
 # ── Output layout ─────────────────────────────────────────────────────────────
 # Salary data is one file per team (csv/<CODE>.csv). Player data for the whole
