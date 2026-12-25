@@ -2694,12 +2694,12 @@ function contractFor(team, name){
   return idx.byTeamName.get(team+"|"+name) || idx.byName.get(name) || null;
 }
 
-// Average annual value: total guaranteed money ÷ number of contract years on
-// file (option years count as years). Null when there's no contract on file.
+// Average annual value: total salary ÷ number of contract years on file, with
+// option / non-guaranteed years included in both. Null when there's no contract.
 function contractAAV(src){
   if(!src) return null;
-  const years=Object.keys(src).filter(k=>/^\d{4}-\d{2}/.test(k) && parseSalary(src[k])).length;
-  return years ? (parseSalary(src["Guaranteed"])||0)/years : null;
+  const sals=Object.keys(src).filter(k=>/^\d{4}-\d{2}/.test(k)).map(k=>parseSalary(src[k])).filter(Boolean);
+  return sals.length ? sals.reduce((a,b)=>a+b,0)/sals.length : null;
 }
 
 // Build the full candidate list from players.csv, excluding my current roster.
@@ -2789,7 +2789,7 @@ const ADD_COLS=[
   {key:"name", label:"NAME", val:c=>c.name, cmp:(a,b)=>a.localeCompare(b)},
   {key:"team", label:"TEAM", val:c=>c.team||null, cmp:(a,b)=>a.localeCompare(b)},
   {key:"pos",  label:"POS",  val:c=>positionRank(c.info&&c.info.position), cmp:(a,b)=>a-b},
-  {key:"aav",  label:"AAV",  val:c=>c.aav, cmp:(a,b)=>b-a, title:"Average annual value: guaranteed money ÷ contract years"},
+  {key:"aav",  label:"AAV",  val:c=>c.aav, cmp:(a,b)=>b-a, title:"Average annual value: total salary (including options) ÷ contract years"},
 ];
 function sortCandidates(list){
   const col=addPlayerSort && ADD_COLS.find(k=>k.key===addPlayerSort.col);
